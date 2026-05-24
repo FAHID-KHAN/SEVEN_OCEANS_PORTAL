@@ -1,0 +1,380 @@
+// Seven Oceans Group — Commerce & Admin Portal
+// Prisma Schema v2.0 — added SUPPLIER role, bids, WhatsApp settings
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────
+
+enum Role {
+  CUSTOMER
+  SUPPLIER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PARTIAL
+  PAID
+  REFUNDED
+}
+
+enum NegotiationStatus {
+  PENDING
+  COUNTER_OFFERED
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CONVERTED
+}
+
+enum ProductStatus {
+  ACTIVE
+  INACTIVE
+  OUT_OF_STOCK
+}
+
+enum BidStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// ─────────────────────────────────────────────
+// USERS
+// ─────────────────────────────────────────────
+
+model User {
+  id           String  @id @default(cuid())
+  email        String  @unique
+  name         String
+  passwordHash String
+  role         Role    @default(CUSTOMER)
+
+  // Profile
+  phone        String?
+  company      String?
+  designation  String?
+  country      String?
+  address      String?
+  avatar       String?
+
+  // Relations
+  orders           Order[]
+  negotiations     Negotiation[]
+  cart             CartItem[]
+  priceUpdates     MaterialPriceHistory[]
+
+  // Supplier-specific
+  suppliedMaterials SupplierMaterial[]
+  bids              SupplierBid[]
+
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([email])
+  @@index([role])
+}
+
+// ─────────────────────────────────────────────
+// CATEGORIES
+// ─────────────────────────────────────────────
+
+model Category {
+  id          String    @id @default(cuid())
+  name        String
+  slug        String    @unique
+  description String?
+  imageUrl    String?
+  sortOrder   Int       @default(0)
+
+  products Product[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ─────────────────────────────────────────────
+// MATERIALS  (price changes cascade to products)
+// ─────────────────────────────────────────────
+
+model Material {
+  id          String  @id @default(cuid())
+  name        String
+  description String?
+  unit        String  // kg, litre, piece, box, etc.
+  costPerUnit Float
+  currency    String  @default("USD")
+  supplier    String? // legacy text field — now use SupplierMaterial relation
+  sku         String? @unique
+
+  products     ProductMaterial[]
+  priceHistory MaterialPriceHistory[]
+
+  // Supplier relations
+  suppliers    SupplierMaterial[]
+  bids         SupplierBid[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([name])
+}
+
+model MaterialPriceHistory {
+  id         String   @id @default(cuid())
+  materialId String
+  material   Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  oldPrice Float
+  newPrice Float
+  notes    String?
+
+  updatedById String
+  updatedBy   User   @relation(fields: [updatedById], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([materialId])
+}
+
+// ─────────────────────────────────────────────
+// SUPPLIER ↔ MATERIAL  (assignment)
+// ─────────────────────────────────────────────
+
+model SupplierMaterial {
+  id         String   @id @default(cuid())
+  supplierId String
+  supplier   User     @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  materialId String
+  material   Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  assignedAt DateTime @default(now())
+
+  @@unique([supplierId, materialId])
+  @@index([supplierId])
+  @@index([materialId])
+}
+
+// ─────────────────────────────────────────────
+// SUPPLIER BIDS
+// ─────────────────────────────────────────────
+
+model SupplierBid {
+  id         String    @id @default(cuid())
+  supplierId String
+  supplier   User      @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  materialId String
+  material   Material  @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  bidPrice   Float
+  notes      String?
+  status     BidStatus @default(PENDING)
+
+  reviewedAt  DateTime?
+  reviewedById String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([supplierId])
+  @@index([materialId])
+  @@index([status])
+}
+
+// ─────────────────────────────────────────────
+// PRODUCTS
+// ─────────────────────────────────────────────
+
+model Product {
+  id          String        @id @default(cuid())
+  name        String
+  slug        String        @unique
+  description String
+  sku         String        @unique
+  categoryId  String
+  category    Category      @relation(fields: [categoryId], references: [id])
+  status      ProductStatus @default(ACTIVE)
+
+  // Pricing
+  materialCost  Float  @default(0)
+  markupPercent Float  @default(20)
+  finalPrice    Float  @default(0)
+  minOrderQty   Float  @default(1)
+  unit          String @default("kg")
+  stock         Float  @default(0)
+
+  imageUrls  String[]
+  tags       String[]
+  isFeatured Boolean  @default(false)
+
+  materials    ProductMaterial[]
+  orderItems   OrderItem[]
+  negotiations Negotiation[]
+  cartItems    CartItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([categoryId])
+  @@index([status])
+  @@index([slug])
+}
+
+model ProductMaterial {
+  id         String  @id @default(cuid())
+  productId  String
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  materialId String
+  material   Material @relation(fields: [materialId], references: [id])
+
+  quantityPerUnit Float
+  notes           String?
+
+  @@unique([productId, materialId])
+  @@index([materialId])
+}
+
+// ─────────────────────────────────────────────
+// CART
+// ─────────────────────────────────────────────
+
+model CartItem {
+  id        String  @id @default(cuid())
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  quantity  Float
+  unitPrice Float
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, productId])
+}
+
+// ─────────────────────────────────────────────
+// ORDERS
+// ─────────────────────────────────────────────
+
+model Order {
+  id          String @id @default(cuid())
+  orderNumber String @unique @default(cuid())
+  customerId  String
+  customer    User   @relation(fields: [customerId], references: [id])
+
+  items          OrderItem[]
+  status         OrderStatus   @default(PENDING)
+  paymentStatus  PaymentStatus @default(UNPAID)
+  paymentRef     String?
+
+  subtotal        Float
+  discount        Float  @default(0)
+  shippingFee     Float  @default(0)
+  totalAmount     Float
+
+  shippingAddress String
+  billingAddress  String?
+  notes           String?
+
+  negotiationId String?       @unique
+  negotiation   Negotiation?  @relation(fields: [negotiationId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([customerId])
+  @@index([status])
+  @@index([orderNumber])
+}
+
+model OrderItem {
+  id        String  @id @default(cuid())
+  orderId   String
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+
+  quantity   Float
+  unitPrice  Float
+  totalPrice Float
+
+  @@index([orderId])
+}
+
+// ─────────────────────────────────────────────
+// NEGOTIATIONS
+// ─────────────────────────────────────────────
+
+model Negotiation {
+  id         String @id @default(cuid())
+  customerId String
+  customer   User   @relation(fields: [customerId], references: [id])
+  productId  String
+  product    Product @relation(fields: [productId], references: [id])
+
+  quantity       Float
+  listedPrice    Float
+  requestedPrice Float
+  counterPrice   Float?
+  finalPrice     Float?
+
+  status    NegotiationStatus @default(PENDING)
+  expiresAt DateTime?
+
+  messages NegotiationMessage[]
+  order    Order?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([customerId])
+  @@index([status])
+}
+
+model NegotiationMessage {
+  id            String      @id @default(cuid())
+  negotiationId String
+  negotiation   Negotiation @relation(fields: [negotiationId], references: [id], onDelete: Cascade)
+
+  senderId   String
+  senderRole String   // "CUSTOMER" | "ADMIN" | "SUPPLIER"
+  message    String
+  priceOffer Float?
+
+  createdAt DateTime @default(now())
+
+  @@index([negotiationId])
+}
+
+// ─────────────────────────────────────────────
+// SETTINGS
+// ─────────────────────────────────────────────
+
+model Setting {
+  key       String @id
+  value     String
+  label     String?
+  updatedAt DateTime @updatedAt
+}
